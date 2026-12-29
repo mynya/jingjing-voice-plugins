@@ -14,6 +14,8 @@ param(
   [ValidateSet("q4_k", "q4_k-dd2", "q6_k", "q8_0")]
   [string]$ModelVariant = "q4_k",
   [string]$HfMirror = "",
+  [ValidateRange(1024,65535)]
+  [int]$DshPort = 8774,
   [switch]$SkipDownload,
   [switch]$SkipShortcut
 )
@@ -41,6 +43,28 @@ $MODEL_FILE_MAP = @{
 }
 $MODEL_REMOTE_FILE = $MODEL_FILE_MAP[$ModelVariant]
 
+$VoiceDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VoiceDir)
+$ExplicitVariant = $PSBoundParameters.ContainsKey('ModelVariant')
+$Hashes = @{
+  "breeze-tts-2-q4_k-dd2.gguf" = "6d675f8c1ce43bdd368489e9c9f52a725e9ede23e3bbf338ec5c9c31d8169cf0"
+  "breeze-tts-2-q4_k.gguf" = "483418fbbb438f5f1c08dbe2b017e42db0f1d126765cd3f772d8622a30a4915c"
+  "breeze-tts-2-q6_k.gguf" = "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3"
+  "breeze-tts-2-q8_0.gguf" = "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879"
+  "breeze-tts-2-v0.1.7-windows-x64-vulkan.zip" = "63fb117e5c6b04e33ac513d6ca80c621d01bdbdebcf7a8486f872d181ae3c88f"
+  "daily.wav" = "5236b18fc36e52a571582592c012090a211020b72a06a0befd70ae3f9e71dc9e"
+  "ref_jing_xie_10s.wav" = "8e6eafe1cfd60c9d4e881a9f86257567ade86b258ed65a5601aac3e23b8f9ec1"
+}
+
+function Write-Utf8($Path, $Text) {
+  [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
+}
+
+function Confirm-File($Path, $Expected) {
+  if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) {
+    throw "SHA256 校验失败：$Path"
+  }
+}
+
 # Official Jingjing voice reference clips from https://github.com/mynya/jingjing-voice (Author: Bilibili @萌音nya)
 $JING_REF_REPO = "https://github.com/mynya/jingjing-voice"
 $JING_REFS = @(
@@ -58,7 +82,7 @@ $JING_REFS = @(
   }
 )
 
-function Download-FileWithFallback([string[]]$Urls, [string]$DestPath, [string]$Label) {
+function Download-FileWithFallback([string[]]$Urls, [string]$DestPath, [string]$Label, [string]$Expected) {
   $parent = Split-Path -Parent $DestPath
   New-Item -ItemType Directory -Force -Path $parent | Out-Null
   $tmpPath = "$DestPath.part"
@@ -71,12 +95,22 @@ function Download-FileWithFallback([string[]]$Urls, [string]$DestPath, [string]$
       if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
         & curl.exe -fL --retry 3 --retry-delay 2 -C - -o $tmpPath $u
         if ($LASTEXITCODE -eq 0 -and (Test-Path $tmpPath) -and ((Get-Item $tmpPath).Length -gt 1024)) {
+          try { Confirm-File $tmpPath $Expected } catch {
+            Write-Warning $_
+            Remove-Item -LiteralPath $tmpPath -Force
+            continue
+          }
           Move-Item -Force $tmpPath $DestPath
           return $true
         }
       } else {
         Invoke-WebRequest -Uri $u -OutFile $tmpPath -UseBasicParsing
         if ((Test-Path $tmpPath) -and ((Get-Item $tmpPath).Length -gt 1024)) {
+          try { Confirm-File $tmpPath $Expected } catch {
+            Write-Warning $_
+            Remove-Item -LiteralPath $tmpPath -Force
+            continue
+          }
           Move-Item -Force $tmpPath $DestPath
           return $true
         }
@@ -88,57 +122,72 @@ function Download-FileWithFallback([string[]]$Urls, [string]$DestPath, [string]$
   return $false
 }
 
-function Find-BreezeCli([string]$BaseDir) {
-  if (-not (Test-Path $BaseDir)) { return "" }
-  $found = Get-ChildItem -Path $BaseDir -Recurse -Filter "breeze-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($found) { return $found.FullName }
-  return ""
-}
-
-function Find-BreezeServer([string]$BaseDir) {
-  if (-not (Test-Path $BaseDir)) { return "" }
-  $found = Get-ChildItem -Path $BaseDir -Recurse -Filter "breeze-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($found) { return $found.FullName }
-  return ""
-}
-
 function Ensure-EngineModelAndVoices {
   Write-Host "`n[1/3] 准备本地引擎、轻量版模型与官方鲸鱼娘音色..." -ForegroundColor Cyan
   Write-Host "  声音模型原仓库：$JING_REF_REPO (原作者：B站 @萌音nya，非商用)" -ForegroundColor DarkCyan
   New-Item -ItemType Directory -Force -Path $VoiceDir, (Join-Path $VoiceDir "bin"), (Join-Path $VoiceDir "voices"), (Join-Path $VoiceDir "audio") | Out-Null
 
   # 1. Breeze-TTS-2.cpp Vulkan binary
-  $cliExe = Find-BreezeCli $VoiceDir
-  if (-not $cliExe -and -not $SkipDownload) {
+  $engineFolder = "breeze-tts-2-$BREEZE_RELEASE_TAG-windows-x64-vulkan"
+  $engineRoot = Join-Path $VoiceDir "bin\$engineFolder"
+  $expected = Join-Path $engineRoot "breeze-cli.exe"
+  $nested = Join-Path $engineRoot "$engineFolder\breeze-cli.exe"
+  if (!(Test-Path $expected) -and (Test-Path $nested)) {
+    Get-ChildItem -LiteralPath (Split-Path -Parent $nested) -File | Copy-Item -Destination $engineRoot -Force
+  }
+  if (!(Test-Path $expected) -and -not $SkipDownload) {
     $zipDest = Join-Path $VoiceDir "bin\$BREEZE_ZIP_NAME"
-    $ok = Download-FileWithFallback @($BREEZE_ZIP_URL) $zipDest "Breeze-TTS-2.cpp ($BREEZE_RELEASE_TAG Windows Vulkan)"
+    $ok = Download-FileWithFallback @($BREEZE_ZIP_URL) $zipDest "Breeze-TTS-2.cpp ($BREEZE_RELEASE_TAG Windows Vulkan)" $Hashes[$BREEZE_ZIP_NAME]
     if (-not $ok) {
       throw "下载 Breeze-TTS-2.cpp 失败，请手动下载 $BREEZE_ZIP_URL 并解压到 $VoiceDir\bin\"
     }
-    $extractDir = Join-Path $VoiceDir "bin\breeze-tts-2-$BREEZE_RELEASE_TAG-windows-x64-vulkan"
+    $extractDir = Join-Path $VoiceDir "bin"
     Expand-Archive -Path $zipDest -DestinationPath $extractDir -Force
     Remove-Item -Force $zipDest -ErrorAction SilentlyContinue
-    $cliExe = Find-BreezeCli $VoiceDir
   }
+  if (!(Test-Path $expected)) { throw "未找到 breeze-cli.exe，请检查 bin 目录或取消 -SkipDownload" }
+  $cliExe = $expected
   if ($cliExe) {
     Write-Host "  [OK] 推理引擎：$cliExe" -ForegroundColor Green
   }
 
   # 2. Breeze-TTS-2 lightweight GGUF model (default: Q4_K ~2.4GB)
   $modelPath = Join-Path $VoiceDir "model.gguf"
-  if (-not (Test-Path $modelPath) -and -not $SkipDownload) {
-    $urls = @()
-    if ($HfMirror) {
-      $mirrorBase = $HfMirror.TrimEnd("/")
-      $urls += "$mirrorBase/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
+  $current = $null
+  if (Test-Path $modelPath) {
+    $digest = (Get-FileHash -LiteralPath $modelPath -Algorithm SHA256).Hash
+    $current = $MODEL_FILE_MAP.Values | Where-Object { $Hashes[$_] -eq $digest }
+    if (-not $current) { throw "已有模型不匹配已知 SHA256，保留原文件。请另选 -VoiceDir 或移走 $modelPath" }
+    if (-not $ExplicitVariant) { $MODEL_REMOTE_FILE = $current }
+  }
+  if ($current -ne $MODEL_REMOTE_FILE) {
+    $candidate = Join-Path $VoiceDir $MODEL_REMOTE_FILE
+    if (Test-Path $candidate) {
+      Confirm-File $candidate $Hashes[$MODEL_REMOTE_FILE]
+    } else {
+      if ($SkipDownload) { throw "离线目录缺少 $MODEL_REMOTE_FILE" }
+      $urls = @()
+      if ($HfMirror) {
+        $mirrorBase = $HfMirror.TrimEnd("/")
+        $urls += "$mirrorBase/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
+      }
+      $urls += "https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
+      $urls += "https://hf-mirror.com/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
+      $ok = Download-FileWithFallback $urls $candidate "Breeze-TTS-2 轻量版模型 ($MODEL_REMOTE_FILE)" $Hashes[$MODEL_REMOTE_FILE]
+      if (-not $ok) {
+        throw "下载模型 $MODEL_REMOTE_FILE 失败，请手动下载并保存到 $candidate"
+      }
     }
-    $urls += "https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
-    $urls += "https://hf-mirror.com/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
-    $ok = Download-FileWithFallback $urls $modelPath "Breeze-TTS-2 轻量版模型 ($MODEL_REMOTE_FILE)"
-    if (-not $ok) {
-      throw "下载模型 $MODEL_REMOTE_FILE 失败，请手动下载并保存到 $modelPath"
+    if ($current) {
+      $backup = Join-Path $VoiceDir $current
+      if (Test-Path $backup) { Confirm-File $backup $Hashes[$current] }
+      [IO.File]::Replace($candidate, $modelPath, $backup)
+    } else {
+      Move-Item -LiteralPath $candidate -Destination $modelPath
     }
   }
+  Write-Utf8 (Join-Path $VoiceDir "model-variant.txt") $MODEL_REMOTE_FILE
+  Write-Host "  当前模型：$MODEL_REMOTE_FILE"
   if (Test-Path $modelPath) {
     $gb = [Math]::Round((Get-Item $modelPath).Length / 1GB, 2)
     Write-Host "  [OK] 模型文件：$modelPath ($gb GB)" -ForegroundColor Green
@@ -150,22 +199,25 @@ function Ensure-EngineModelAndVoices {
     $voiceFile = Join-Path $VoiceDir "voices\$($ref.VoiceName).breeze"
 
     if (-not (Test-Path $refPath) -and -not $SkipDownload) {
-      $ok = Download-FileWithFallback @($ref.Url) $refPath "官方参考音 $($ref.LocalFile) (mynya/jingjing-voice)"
+      $ok = Download-FileWithFallback @($ref.Url) $refPath "官方参考音 $($ref.LocalFile) (mynya/jingjing-voice)" $Hashes[$ref.LocalFile]
       if (-not $ok) {
-        Write-Host "  [WARN] 下载参考音 $($ref.LocalFile) 失败，可稍后手动从 $JING_REF_REPO 下载" -ForegroundColor Yellow
+        throw "参考音下载失败：$($ref.LocalFile)"
       }
     }
 
+    if (Test-Path $refPath) { Confirm-File $refPath $Hashes[$ref.LocalFile] }
     if (-not (Test-Path $voiceFile) -and $cliExe -and (Test-Path $modelPath) -and (Test-Path $refPath)) {
       Write-Host "  正在预编码官方音色：$($ref.VoiceName).breeze ..." -ForegroundColor Gray
       Push-Location $VoiceDir
       try {
-        & $cliExe "model.gguf" --te-cpu --ref-audio $ref.LocalFile --ref-text $ref.RefText --save-voice $ref.VoiceName 2>&1 | Out-Null
+        & $cliExe "model.gguf" --te-cpu --ref-audio $ref.LocalFile --ref-text $ref.RefText --save-voice $ref.VoiceName
+        if ($LASTEXITCODE -ne 0) { throw "预编码失败：$($ref.VoiceName)" }
       } finally {
         Pop-Location
       }
     }
 
+    if (!(Test-Path $voiceFile) -or !(Get-Item $voiceFile).Length) { throw "缺少有效音色：$voiceFile" }
     if (Test-Path $voiceFile) {
       Write-Host "  [OK] 已就绪音色：$voiceFile" -ForegroundColor Green
     }
@@ -177,7 +229,7 @@ function Install-Shared {
   Copy-Item (Join-Path $RepoRoot "shared\playback.py") (Join-Path $VoiceDir "playback.py") -Force
 
   $pyPath = Join-Path $VoiceDir "playback.py"
-  $posixVoice = $VoiceDir.Replace("\", "/")
+  $posixVoice = $VoiceDir.Replace("\", "/").Replace("'","\'")
   $content = Get-Content $pyPath -Raw -Encoding UTF8
   $content = $content.Replace("D:/Codex/JingVoice", $posixVoice)
   Set-Content $pyPath -Value $content -Encoding UTF8
@@ -207,23 +259,24 @@ function Install-Antigravity {
   Write-Host "`n[Antigravity] 安装 jingjing-voice 插件..." -ForegroundColor Cyan
   $dest = Join-Path $env:USERPROFILE ".gemini\config\plugins\jingjing-voice"
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  Copy-Item (Join-Path $RepoRoot "platforms\antigravity\*") $dest -Recurse -Force
+  Get-ChildItem (Join-Path $RepoRoot "platforms\antigravity") | Where-Object { $_.Name -notin @("node_modules","data","dist") } |
+    Copy-Item -Destination $dest -Recurse -Force
 
   Push-Location $dest
   try {
-    npm install --no-audit --no-fund
-    if (-not (Test-Path "node_modules\esbuild\esbuild.exe") -and (Test-Path "node_modules\esbuild\install.js")) {
-      node node_modules\esbuild\install.js
-    }
+    npm.cmd install --no-audit --no-fund
+    if ($LASTEXITCODE) { throw "npm install 失败" }
     node ui\build.mjs
+    if ($LASTEXITCODE) { throw "构建界面失败" }
   } finally {
     Pop-Location
   }
 
   $dataDir = Join-Path $dest "data"
   New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-  $cliExe = Find-BreezeCli $VoiceDir
-  $srvExe = Find-BreezeServer $VoiceDir
+  $engineRoot = Join-Path $VoiceDir "bin\breeze-tts-2-$BREEZE_RELEASE_TAG-windows-x64-vulkan"
+  $cliExe = Join-Path $engineRoot 'breeze-cli.exe'
+  $srvExe = Join-Path $engineRoot 'breeze-server.exe'
   $settings = [ordered]@{
     playMode        = "click"
     engine          = "cli"
@@ -238,17 +291,28 @@ function Install-Antigravity {
     seed            = 42
     maxChars        = 240
   }
-  $settings | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dataDir "settings.json") -Encoding UTF8
+  $cfg = Join-Path $dataDir "settings.json"
+  if (Test-Path $cfg) {
+    $old = Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($key in 'playMode','style','voiceId','seed','maxChars') {
+      if ($null -ne $old.$key) { $settings[$key] = $old.$key }
+    }
+  }
+  Write-Utf8 $cfg ($settings | ConvertTo-Json -Depth 8)
   Write-Host "  [OK] Antigravity 插件已安装到：$dest" -ForegroundColor Green
 }
 
 function Install-Codex {
   Write-Host "`n[Codex] 安装 jingjing-voice 插件..." -ForegroundColor Cyan
-  $dest = Join-Path $env:USERPROFILE ".codex\plugins\cache\local-jing\jingjing-voice\1.0.0"
+  $market = Join-Path $VoiceDir "codex-market"
+  $dest = Join-Path $market "plugins\jingjing-voice"
+  $meta = Join-Path $market ".agents\plugins"
+  New-Item -ItemType Directory -Force -Path $meta | Out-Null
+  Copy-Item (Join-Path $RepoRoot "platforms\marketplace.json") $meta -Force
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   Copy-Item (Join-Path $RepoRoot "platforms\codex\*") $dest -Recurse -Force
 
-  $posixVoice = $VoiceDir.Replace("\", "/")
+  $posixVoice = $VoiceDir.Replace("\", "/").Replace("'","\'")
   foreach ($f in @("skills\voice\say.py", "skills\voice\playback.py")) {
     $fp = Join-Path $dest $f
     if (Test-Path $fp) {
@@ -257,7 +321,32 @@ function Install-Codex {
       Set-Content $fp -Value $content -Encoding UTF8
     }
   }
-  Write-Host "  [OK] Codex 插件已安装到：$dest" -ForegroundColor Green
+  $listing = codex plugin marketplace list --json
+  if ($LASTEXITCODE) { throw "无法列出 Codex 插件市场，请更新 Codex CLI" }
+  $old = ($listing | ConvertFrom-Json).marketplaces | Where-Object name -eq 'local-jing'
+  $migrate = $old -and ($old.root -ne $market)
+  if ($migrate) {
+    $prior = Get-Content -LiteralPath (Join-Path $old.root ".agents\plugins\marketplace.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($prior.plugins.Count -ne 1 -or $prior.plugins[0].name -ne 'jingjing-voice') {
+      throw "local-jing 已被其他市场占用，未更改原配置"
+    }
+    codex plugin marketplace remove local-jing
+    if ($LASTEXITCODE) { throw "无法迁移旧市场" }
+  }
+  try {
+    codex plugin marketplace add "$market"
+    if ($LASTEXITCODE) { throw "注册 Codex 插件市场失败" }
+    codex plugin add jingjing-voice@local-jing
+    if ($LASTEXITCODE) { throw "启用 Codex 插件失败" }
+  } catch {
+    if ($migrate) {
+      codex plugin marketplace remove local-jing
+      codex plugin marketplace add "$($old.root)"
+      codex plugin add jingjing-voice@local-jing
+    }
+    throw
+  }
+  Write-Host "  [OK] 请在 Codex 设置 > Hooks 审阅鲸鲸语音的 UserPromptSubmit，信任后新开对话。" -ForegroundColor Green
 }
 
 function Install-DSH {
@@ -271,7 +360,10 @@ function Install-DSH {
     $content = Get-Content $idx -Raw -Encoding UTF8
     $escaped = $VoiceDir.Replace("\", "\\")
     $content = $content.Replace('D:\\Codex\\JingVoice', $escaped)
-    Set-Content $idx -Value $content -Encoding UTF8
+    $content = $content.Replace("PROXY_PORT || 8774", "PROXY_PORT || $DshPort")
+    Write-Utf8 $idx $content
+    $client = Join-Path $dshPlugins "client.js"
+    Write-Utf8 $client ((Get-Content $client -Raw -Encoding UTF8).Replace("127.0.0.1:8774", "127.0.0.1:$DshPort"))
   }
 
   $profileDir = Join-Path $env:USERPROFILE ".dsh\profiles\desktop"
@@ -280,14 +372,19 @@ function Install-DSH {
     $pkg = Get-Content $pkgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $pkg.dependencies) { $pkg | Add-Member -NotePropertyName dependencies -NotePropertyValue ([pscustomobject]@{}) }
     $pkg.dependencies | Add-Member -NotePropertyName "dsh-jingjing-voice" -NotePropertyValue "file:../../plugins/dsh-jingjing-voice" -Force
-    if ($pkg.dsh -and $pkg.dsh.profile -and $pkg.dsh.profile.bundles) {
+    if ($pkg.dsh -and $pkg.dsh.profile -and $null -eq $pkg.dsh.profile.bundles) {
+      $pkg.dsh.profile | Add-Member -NotePropertyName bundles -NotePropertyValue @() -Force
+    }
+    if ($pkg.dsh -and $pkg.dsh.profile -and $null -ne $pkg.dsh.profile.bundles) {
       $bundles = [System.Collections.ArrayList]@($pkg.dsh.profile.bundles)
       if (-not $bundles.Contains("dsh-jingjing-voice")) {
         [void]$bundles.Add("dsh-jingjing-voice")
         $pkg.dsh.profile.bundles = @($bundles)
       }
     }
-    $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding UTF8
+    if ($null -eq $pkg.dsh.profile.bundles) { throw "未识别 DSH profile，未改写 $pkgPath" }
+    Copy-Item -LiteralPath $pkgPath -Destination "$pkgPath.jing-backup" -Force
+    Write-Utf8 $pkgPath ($pkg | ConvertTo-Json -Depth 100)
     Write-Host "  [OK] 已注册到 $pkgPath（请在 $profileDir 运行 pnpm install 并重启 DeepSeek Harness）" -ForegroundColor Green
   } else {
     Write-Host "  [WARN] 已复制到 $dshPlugins（未找到 desktop profile，请手动注册）" -ForegroundColor Yellow
@@ -321,4 +418,4 @@ foreach ($t in $targets) {
   }
 }
 
-Write-Host "`n全部安装完成！可直接点播放体验鲸鱼娘语音（双击桌面「鲸鲸语音设置」可随时切换点击/自动播放）。" -ForegroundColor Green
+Write-Host "`n安装步骤已结束，请按各平台提示完成启用（双击桌面「鲸鲸语音设置」可随时切换点击/自动播放）。" -ForegroundColor Green

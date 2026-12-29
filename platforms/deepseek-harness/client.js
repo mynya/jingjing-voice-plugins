@@ -332,6 +332,7 @@ window.__ModuleLoader__.load({
         var audio = new Audio();
         audio.preload = "auto";
         audioRef.current = audio;
+        window.addEventListener("jingjing-stop", cancelCurrent);
         return function () {
           runRef.current += 1;
           chainRef.current = false;
@@ -339,6 +340,7 @@ window.__ModuleLoader__.load({
           audio.pause();
           audio.src = "";
           if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+          window.removeEventListener("jingjing-stop", cancelCurrent);
           audioRef.current = null;
         };
       }, []);
@@ -748,11 +750,16 @@ window.__ModuleLoader__.load({
         // Sync initial playMode from shared D:\Codex\JingVoice\playback.txt via local proxy
         ctx.effect(function () {
           var active = true;
+          var lastStop;
           function pollMode() {
             fetch(ttsBase() + "/mode", { cache: "no-store" })
               .then(function (r) { return r.ok ? r.json() : null; })
               .then(function (data) {
                 if (!active || !data) return;
+                if (lastStop !== undefined && data.stopId && lastStop !== data.stopId) {
+                  window.dispatchEvent(new Event("jingjing-stop"));
+                }
+                lastStop = data.stopId;
                 if (data.playMode === "auto" || data.playMode === "click") {
                   playMode.set(data.playMode);
                   storePlayMode(data.playMode);

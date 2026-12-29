@@ -1,0 +1,20 @@
+{
+  "name": "local-jing",
+  "interface": {
+    "displayName": "本地语音"
+  },
+  "plugins": [
+    {
+      "name": "jingjing-voice",
+      "source": {
+        "source": "local",
+        "path": "./plugins/jingjing-voice"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

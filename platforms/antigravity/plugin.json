@@ -1,7 +1,7 @@
 {
   "name": "jingjing-voice",
   "displayName": "鲸鱼娘语音 (Jingjing Voice)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "接入本地 Breeze TTS 2 鲸鱼娘声音模型，为每条回复提供聊天内嵌播放按钮、自动朗读 Hook 与播放模式设置。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

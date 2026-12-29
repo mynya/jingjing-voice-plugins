@@ -28,9 +28,9 @@ def autoplay(path):
         cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW)
 
-def play(path, token):
+def play(path, token, manual=False):
     def active():
-        return mode() == 'auto' and read('playback.id') == token
+        return (manual or mode() == 'auto') and read('playback.id') == token
     with wave.open(path,'rb') as w:
         duration = w.getnframes()/w.getframerate()
     if not active():
@@ -68,6 +68,7 @@ def settings():
     status.pack(anchor='w')
     def stop():
         save('playback.id','stop')
+        save('stop.id',uuid.uuid4().hex)
         status.config(text='已停止自动播放，保留当前设置。')
     ttk.Button(box,text='停止当前播放',command=stop).pack(side='left',pady=(18,0))
     ttk.Button(box,text='完成',command=root.destroy).pack(side='right',pady=(18,0))
@@ -75,7 +76,7 @@ def settings():
     root.mainloop()
 
 if __name__ == '__main__':
-    if len(sys.argv)==4 and sys.argv[1]=='--play':
-        play(sys.argv[2],sys.argv[3])
+    if len(sys.argv)==4 and sys.argv[1] in ('--play','--manual'):
+        play(sys.argv[2],sys.argv[3],sys.argv[1]=='--manual')
     else:
         settings()

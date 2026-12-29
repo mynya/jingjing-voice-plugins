@@ -7,6 +7,23 @@ CLI=BASE/'bin/breeze-tts-2-v0.1.7-windows-x64-vulkan/breeze-cli.exe'
 REF='好想你能天天陪着我。现在真来了，你又不乐意了？我又不是故意偷看的。怎么能想这么危险的事呢？'
 STYLES={'natural':'','happy':'轻快开心，笑意自然，吐字清楚。','soft':'轻柔亲切，语速舒缓，停顿自然。','tease':'慵懒俏皮，带一点笑意，句尾轻轻上扬。'}
 
+STYLES.update({
+    'shy':'起初有点嘴硬，随后害羞地轻声说，保持自然音色。',
+    'cling':'慵懒亲昵地轻轻撒娇，语气柔软，尾音放松。',
+    'sad':'带一点委屈和哽咽，停顿自然，尾音柔软。',
+})
+RULES=[
+    (r'\[叹气\]|对不起|抱歉|遗憾|可惜|难过|委屈|哽咽|哭|失败了|出错了|没成功','sad'),
+    ('害羞|脸红|不好意思|才不是|别夸|傲娇|讨厌啦','shy'),
+    ('撒娇|抱抱|舍不得|别走|想你','cling'),
+    ('陪你|辛苦了|早点休息|歇一会儿|晚安|摸摸','soft'),
+    (r'\[笑\]|哟[，,！! ]|大忙人|终于想起|哼[，,！! ]|得意|嘴硬|调侃|屑|居然|哈哈|嘿嘿','tease'),
+    ('太好了|搞定|成功啦|成功了|恭喜|太棒|太赞|开心|惊喜|好耶|哇[，,！! ]|完美','happy'),
+]
+
+def detect_style(text):
+    return next((style for pattern,style in RULES if re.search(pattern,text)), 'natural')
+
 def split_text(text):
     text=re.sub(r'~~~.*?~~~|\x60\x60\x60.*?\x60\x60\x60','',text,flags=re.S)
     text=re.sub(r'!?\[([^\]]*)\]\([^)]*\)',r'\1',text)
@@ -22,6 +39,9 @@ def split_text(text):
 def render(text,style,out):
     chunks=list(split_text(text))
     if not chunks:raise ValueError('没有可朗读的文字')
+    if style=='auto':
+        style=detect_style(''.join(chunks))
+    voice='jing-xie' if style in {'tease','shy','cling','sad'} and (BASE/'voices/jing-xie.breeze').exists() else 'jing'
     out.mkdir(exist_ok=True,parents=True)
     dest=out/('Jing-'+uuid.uuid4().hex[:16]+'.wav')
     with tempfile.TemporaryDirectory(dir=BASE) as folder:
@@ -31,8 +51,8 @@ def render(text,style,out):
             target.setparams((1,2,24000,0,'NONE','not compressed'))
             for i,chunk in enumerate(chunks):
                 cmd=[str(CLI),'model.gguf','--te-cpu','--text',chunk,'--seed','42','--output',str(audio)]
-                if (BASE/'voices/jing.breeze').exists():
-                    cmd+=['--voice','jing']
+                if (BASE/'voices'/f'{voice}.breeze').exists():
+                    cmd+=['--voice',voice]
                 else:
                     cmd+=['--ref-audio','daily.wav','--ref-text',REF]
                 if STYLES[style]:cmd+=['--instruction',STYLES[style],'--cfg-scale','2']
@@ -51,7 +71,7 @@ def render(text,style,out):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--style',choices=STYLES,default='natural')
+    parser.add_argument('--style',choices=['auto',*STYLES],default='auto')
     parser.add_argument('--out-dir',type=Path,default=BASE/'audio')
     args=parser.parse_args()
     try:

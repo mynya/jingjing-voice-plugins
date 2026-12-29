@@ -9,7 +9,15 @@ export const DATA_DIR = path.join(PLUGIN_ROOT, "data");
 export const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 
 // Shared with Codex plugin (D:\Codex\JingVoice\playback.py & Desktop 鲸鲸语音设置.lnk)
-export const JING_BASE = "D:\\Codex\\JingVoice";
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8").replace(/^\uFEFF/, ""));
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("无法读取语音配置", error.message);
+    return {};
+  }
+}
+export const JING_BASE = path.dirname(readSettings().modelPath || "D:\\Codex\\JingVoice\\model.gguf");
 export const SHARED_PLAYBACK_FILE = path.join(JING_BASE, "playback.txt");
 export const SHARED_PLAYBACK_ID_FILE = path.join(JING_BASE, "playback.id");
 export const SHARED_PLAYBACK_PY = path.join(JING_BASE, "playback.py");
@@ -88,6 +96,7 @@ export function detectStyleFromText(text) {
   if (/(害羞|脸红|不好意思|才不是|别夸|傲娇|怪不好意思|讨厌啦)/.test(t)) {
     return "shy";
   }
+  if (/(撒娇|抱抱|舍不得|别走|想你)/.test(t)) return "cling";
   if (/(陪你|别走|想你|辛苦了|早点休息|歇一会儿|抱抱|舍不得|晚安|摸摸)/.test(t)) {
     return "soft";
   }
@@ -129,15 +138,7 @@ function writeSharedPlaybackMode(mode) {
 
 export function loadSettings() {
   ensureDataDir();
-  let merged = { ...DEFAULT_SETTINGS };
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
-      merged = { ...merged, ...raw };
-    }
-  } catch {
-    // ignore
-  }
+  const merged = { ...DEFAULT_SETTINGS, ...readSettings() };
   // Always honor shared Desktop/Codex playback.txt unless explicitly set to "off"
   if (merged.playMode !== "off") {
     const shared = readSharedPlaybackMode();

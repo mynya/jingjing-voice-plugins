@@ -68,21 +68,20 @@ function saveWavToAudioDir(wavBuffer) {
   return filePath;
 }
 
-function playWavViaCodexHelper(wavPath) {
+function playWavViaCodexHelper(wavPath, manual = true) {
   if (fs.existsSync(SHARED_PLAYBACK_PY)) {
     const token = crypto.randomBytes(16).toString("hex");
     try {
       fs.writeFileSync(SHARED_PLAYBACK_ID_FILE, token, "utf8");
     } catch {}
-    const pyw =
-      "C:\\Users\\Administrator\\AppData\\Local\\Programs\\Python\\Python313\\pythonw.exe";
-    const exe = fs.existsSync(pyw) ? pyw : "pythonw.exe";
-    const child = spawn(exe, ["-I", SHARED_PLAYBACK_PY, "--play", wavPath, token], {
+    const exe = "pythonw.exe";
+    const child = spawn(exe, ["-I", SHARED_PLAYBACK_PY, manual ? "--manual" : "--play", wavPath, token], {
       cwd: JING_BASE,
       detached: true,
       stdio: "ignore",
       windowsHide: true,
     });
+    child.on("error", (err) => console.error("无法启动播放器", err.message));
     child.unref();
     return;
   }
@@ -123,7 +122,7 @@ async function synthesizeAndCache(text, styleName, settings) {
       ? settings.style
       : detectStyleFromText(text);
 
-  const key = `${settings.voiceId}|${chosenStyle}|${settings.seed}|${text}`;
+  const key = `${settings.modelPath}|${fs.statSync(settings.modelPath, {throwIfNoEntry:false})?.size}|${settings.voiceId}|${chosenStyle}|${settings.seed}|${text}`;
   const cached = cacheGet(key);
   if (cached && cached.wavPath && fs.existsSync(cached.wavPath)) {
     return { ...cached, cached: true };
@@ -225,7 +224,7 @@ server.registerTool(
         .then((entry) => {
           // Re-check playMode before playing
           if (loadSettings().playMode === "auto") {
-            playWavViaCodexHelper(entry.wavPath);
+            playWavViaCodexHelper(entry.wavPath, false);
           }
         })
         .catch(() => {});

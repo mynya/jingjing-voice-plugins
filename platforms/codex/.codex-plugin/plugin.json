@@ -1,6 +1,6 @@
 {
   "name": "jingjing-voice",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "用本地 Breeze 和鲸鲸参考音朗读回复",
   "skills": "./skills/",
   "interface": {

@@ -163,7 +163,11 @@ async function synthesizeViaCli(clean, styleKey, preset, settings) {
 
   ensureDataDir();
   const baseDir = path.dirname(settings.modelPath);
-  const voiceFile = path.join(settings.voicesDir || path.join(baseDir, "voices"), `${settings.voiceId || "jing"}.breeze`);
+  const dir = settings.voicesDir || path.join(baseDir, "voices");
+  const expressive = ["tease","cling","shy","sad"].includes(styleKey);
+  const voice = expressive && (!settings.voiceId || settings.voiceId === "jing")
+    && fs.existsSync(path.join(dir, "jing-xie.breeze")) ? "jing-xie" : settings.voiceId || "jing";
+  const voiceFile = path.join(dir, voice + ".breeze");
   const chunks = splitChunks(clean, 100);
   const pcmParts = [];
 
@@ -180,7 +184,7 @@ async function synthesizeViaCli(clean, styleKey, preset, settings) {
       tmpWav,
     ];
     if (fs.existsSync(voiceFile)) {
-      args.push("--voice", settings.voiceId || "jing");
+      args.push("--voice", voice);
     }
     if (preset.instruction) {
       args.push("--instruction", preset.instruction, "--cfg-scale", String(preset.cfgScale || 2.0));

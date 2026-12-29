@@ -38,6 +38,10 @@ const BREEZE_CLI =
     "breeze-cli.exe"
   );
 const VOICES_DIR = process.env.DSH_JINGVOICE_VOICES || path.join(JINGVOICE_DIR, "voices");
+function stopId() {
+  try { return readFileSync(path.join(JINGVOICE_DIR, "stop.id"), "utf8").trim(); }
+  catch { return ""; }
+}
 const SHARED_PLAYBACK_FILE = path.join(JINGVOICE_DIR, "playback.txt");
 const PROXY_PORT = Number(process.env.DSH_JINGVOICE_PROXY_PORT || 8774);
 const CACHE_DIR = process.env.DSH_JINGVOICE_CACHE || path.join(HERE, ".cache");
@@ -95,6 +99,7 @@ function detectStyleFromText(text) {
   if (/(害羞|脸红|不好意思|才不是|别夸|傲娇|怪不好意思|讨厌啦)/.test(t)) {
     return "shy";
   }
+  if (/(撒娇|抱抱|舍不得|别走|想你)/.test(t)) return "cling";
   if (/(陪你|别走|想你|辛苦了|早点休息|歇一会儿|抱抱|舍不得|晚安|摸摸)/.test(t)) {
     return "soft";
   }
@@ -271,7 +276,7 @@ async function synthesize(text, requestedStyle) {
     : "jing";
 
   const key = createHash("sha256")
-    .update(`cli\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
+    .update(`cli\n${statSync(MODEL).size}\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
     .digest("hex");
   const file = path.join(CACHE_DIR, key + ".wav");
   if (existsSync(file) && statSync(file).size > 44) return file;
@@ -364,7 +369,7 @@ export function apply(ctx) {
           }
           if (url.pathname === "/mode") {
             if (request.method === "GET") {
-              return sendJson(response, 200, { ok: true, playMode: readSharedPlayMode() });
+              return sendJson(response, 200, { ok: true, playMode: readSharedPlayMode(), stopId: stopId() });
             }
             if (request.method === "POST") {
               const modeParam = url.searchParams.get("value");
@@ -380,7 +385,7 @@ export function apply(ctx) {
               if (nextMode === "auto" || nextMode === "click") {
                 writeSharedPlayMode(nextMode);
               }
-              return sendJson(response, 200, { ok: true, playMode: readSharedPlayMode() });
+              return sendJson(response, 200, { ok: true, playMode: readSharedPlayMode(), stopId: stopId() });
             }
           }
           if (url.pathname !== "/tts") {
@@ -417,8 +422,8 @@ export function apply(ctx) {
       server.on("error", (error) => {
         log("proxy listen failed:", error && error.code ? error.code : error);
       });
-      server.listen(PROXY_PORT, "127.0.0.1");
-      log("offline breeze-cli proxy ready on port", PROXY_PORT);
+      server.listen(PROXY_PORT, "127.0.0.1", () =>
+        log("offline breeze-cli proxy ready on port", PROXY_PORT));
     } catch (error) {
       log("proxy setup failed:", error);
     }
