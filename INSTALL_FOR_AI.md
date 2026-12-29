@@ -1,32 +1,33 @@
 # AI 自动安装指南 (INSTALL_FOR_AI)
 
-如果你是 **Antigravity**、**Codex** 或 **DeepSeek Harness** 里的 AI 助手，且用户把本仓库发给你并要求安装「鲸鲸语音」插件，请按以下流程直接执行：
+如果你是 **Antigravity**、**Codex** 或 **DeepSeek Harness (DSH)** 里的 AI 助手，且用户把本仓库链接发给你说“帮我安装鲸鲸语音”，**不需要让用户手动下载任何文件**，直接按以下步骤全自动装好即可！
 
-## 1. 判断当前运行平台
-- **Antigravity**：存在 `%USERPROFILE%\.gemini\config`（或环境变量含 `ANTIGRAVITY_*`） -> `-Platform antigravity`
-- **Codex**：存在 `%USERPROFILE%\.codex` -> `-Platform codex`
-- **DeepSeek Harness (DSH)**：存在 `%USERPROFILE%\.dsh\profiles\desktop` -> `-Platform dsh`
-- 如果用户要求三端全装，传 `-Platform all`；自动检测已安装平台传 `-Platform auto`。
+## 1. 全自动一键安装（含轻量版模型 + 官方音色 + 插件）
 
-## 2. 定位本地 Breeze TTS 2 模型目录
-默认目录为 `D:\Codex\JingVoice`，需包含：
-- `model.gguf`（来自 [HoppouAI/Breeze-TTS-2.cpp](https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp)，推荐 `Q4_K` 或 `Q8_0`）
-- `bin/.../breeze-cli.exe`（来自 [Breeze-TTS-2.cpp Releases](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases)）
-- `voices/jing.breeze`（已编码的鲸鱼娘参考音色，或 `daily.wav`）
+在 Windows PowerShell 中执行：
 
-如果用户把模型放在别处，请在命令中传入 `-VoiceDir "<用户的目录>"`。
-
-## 3. 执行一键安装（Windows PowerShell）
 ```powershell
 git clone https://github.com/mynya/jingjing-voice-plugins.git "$env:TEMP\jingjing-voice-installer"
 Set-Location "$env:TEMP\jingjing-voice-installer"
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Platform auto -VoiceDir "D:\Codex\JingVoice"
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Platform auto
 ```
 
-### 各平台安装后收尾
-- **Antigravity**：插件已安装到 `%USERPROFILE%\.gemini\config\plugins\jingjing-voice`，自动完成 `npm install` 与 `node ui/build.mjs`，下轮对话即生效（也可刷新 MCP Server）。
-- **Codex**：插件已安装到 `%USERPROFILE%\.codex\plugins\cache\local-jing\jingjing-voice\1.0.0`，重启 Codex 或在插件列表启用即可。
-- **DeepSeek Harness**：在 `%USERPROFILE%\.dsh\profiles\desktop` 目录执行 `pnpm install`（使用 DSH 自带的 pnpm 或全局 pnpm），然后按 `Ctrl+R` 刷新或重启 DeepSeek Harness。
+`install.ps1` 会自动完成全部准备工作（已存在的文件会自动跳过，支持断点续传）：
+1. **自动下载推理引擎**：从 [HoppouAI/Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases) 下载 `breeze-tts-2-v0.1.7-windows-x64-vulkan.zip` 并解压。
+2. **自动下载 Breeze 轻量版模型**：默认下载 `breeze-tts-2-q4_k.gguf`（约 2.4 GB，支持 Hugging Face 官方源与 `hf-mirror.com` 自动回退；也可通过 `-ModelVariant q4_k-dd2` 或 `q8_0` 切换规格，或传 `-HfMirror "https://hf-mirror.com"` 强制走国内镜像）。
+3. **自动调用官方音色并预编码**：直接从原仓库 **[https://github.com/mynya/jingjing-voice](https://github.com/mynya/jingjing-voice)**（原作者：B站 `@萌音nya`）拉取 10 秒官方参考母带 `ref_jing_10s.wav` 与 `ref_jing_xie_10s.wav`，并自动用 `breeze-cli.exe --save-voice` 预编码生成 `voices/jing.breeze` 与 `voices/jing-xie.breeze`。
+4. **自动安装对应平台插件与桌面开关**：自动识别当前机器安装了 Antigravity / Codex / DeepSeek Harness 中的哪些平台，安装插件、构建 UI，并在桌面创建 **`鲸鲸语音设置.lnk`**。
 
-## 4. 三端同步机制
-三个平台共用 `<VoiceDir>\playback.txt`（内容为 `click` 或 `auto`）以及桌面上的 **`鲸鲸语音设置.lnk`**，任意一端切换「点击播放 / 自动播放」都会实时同步到另外两端。
+## 2. 常用参数
+- 指定单一平台：`-Platform antigravity` / `-Platform codex` / `-Platform dsh` / `-Platform all`
+- 指定模型存放目录（默认优先 `D:\Codex\JingVoice`，否则 `%USERPROFILE%\JingVoice`）：`-VoiceDir "D:\MyVoice"`
+- 指定模型规格（默认轻量版 `q4_k`）：`-ModelVariant q4_k`（~2.4 GB）| `q4_k-dd2`（~2.3 GB，短句更快）| `q6_k`（~2.9 GB）| `q8_0`（~3.3 GB）
+- 指定国内镜像加速：`-HfMirror "https://hf-mirror.com"`
+
+## 3. 各平台安装后收尾
+- **Antigravity**：安装脚本已自动执行 `npm install` 与 `node ui/build.mjs`，下轮对话直接生效（可刷新 MCP Server `jingjing-voice_jingjing`）。
+- **Codex**：重启 Codex 或在插件管理页启用 `jingjing-voice` 即可。
+- **DeepSeek Harness**：在 `%USERPROFILE%\.dsh\profiles\desktop` 目录执行 `pnpm install`（可使用 DSH 内置 pnpm），然后按 `Ctrl+R` 刷新或重启 DeepSeek Harness。
+
+## 4. 版权与来源说明
+- 声音模型与参考音色全部调用自原仓库 **[https://github.com/mynya/jingjing-voice](https://github.com/mynya/jingjing-voice)**（原作者：B站 `@萌音nya`），仅限个人非商业使用。
