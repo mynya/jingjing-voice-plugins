@@ -1,0 +1,15 @@
+{
+  "name": "jingjing-voice",
+  "version": "1.0.0",
+  "description": "用本地 Breeze 和鲸鲸参考音朗读回复",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "鲸鲸语音",
+    "shortDescription": "在聊天里播放本地合成语音",
+    "longDescription": "使用 Breeze TTS 2 和萌音nya 的鲸鲸参考音。按需运行，无常驻服务。仅供个人非商业使用。",
+    "category": "Productivity",
+    "defaultPrompt": [
+      "用鲸鲸语音读出这条回复。"
+    ]
+  }
+}

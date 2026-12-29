@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -X utf8 -c \"import os,runpy;runpy.run_path(os.path.join(os.environ['PLUGIN_ROOT'],'hooks','prompt.py'))\"",
+            "timeout": 5,
+            "statusMessage": "加载鲸鲸语音偏好"
+          }
+        ]
+      }
+    ]
+  }
+}

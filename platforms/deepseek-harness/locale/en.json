@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Jingjing voice",
+    "description": "Adds per-sentence play buttons and an auto-play or click-to-play setting to assistant replies, synthesized by the local jingjing-voice model on Breeze-TTS-2.cpp."
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+.cache/
+data/
+dist/
+*.gguf
+*.wav
+*.mp3
+*.log
+*.tmp
+*.pid
+package-lock.json
+__pycache__/
+*.pyc
