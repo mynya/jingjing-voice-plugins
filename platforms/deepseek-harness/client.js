@@ -1,4 +1,4 @@
-/* dsh-jingjing-voice — per-sentence play buttons under completed assistant turns.
+/* dsh-jingjing-voice — one full-reply play button under completed assistant turns.
  *
  * Voice model: https://github.com/mynya/jingjing-voice by 萌音nya (Bilibili)
  * Non-commercial use only. Audio comes from the local Breeze-TTS-2.cpp proxy (port 8774).
@@ -100,59 +100,6 @@ window.__ModuleLoader__.load({
       return text;
     }
 
-    function splitLong(sentence) {
-      if (sentence.length <= 80) return [sentence];
-      var parts = sentence.split(/(?<=[，、,])/);
-      var out = [];
-      var current = "";
-      for (var i = 0; i < parts.length; i++) {
-        var part = parts[i];
-        if (current && (current + part).length > 80) {
-          out.push(current);
-          current = part;
-        } else {
-          current += part;
-        }
-      }
-      if (current) out.push(current);
-      return out;
-    }
-
-    function splitSentences(raw) {
-      var text = cleanMarkdown(raw).replace(/\r\n?/g, "\n");
-      var sentences = [];
-      var lines = text.split(/\n+/);
-      for (var li = 0; li < lines.length; li++) {
-        var line = lines[li].replace(/[ \t]+/g, " ").trim();
-        if (!line) continue;
-        var pieces = line.split(/(?<=[。！？!?…；;])/);
-        for (var pi = 0; pi < pieces.length; pi++) {
-          var piece = pieces[pi].trim();
-          if (!piece) continue;
-          var english = /[A-Za-z]/.test(piece) ? piece.split(/(?<=[.!?])\s+/) : [piece];
-          for (var ei = 0; ei < english.length; ei++) {
-            var sub = english[ei].trim();
-            if (!sub) continue;
-            var longParts = splitLong(sub);
-            for (var xi = 0; xi < longParts.length; xi++) {
-              var s = longParts[xi].trim();
-              if (s) sentences.push(s);
-            }
-          }
-        }
-      }
-      var merged = [];
-      for (var i = 0; i < sentences.length; i++) {
-        var s2 = sentences[i];
-        if (merged.length > 0 && (s2.length < 3 || /^[。！？!?…；;，、.,:：~～"”’）)]+$/.test(s2))) {
-          merged[merged.length - 1] += s2;
-        } else {
-          merged.push(s2);
-        }
-      }
-      return merged;
-    }
-
     /** Chain selector for conversation.chat.turnTail (new DSH TurnTailOwnerProps API). */
     function selectTurnVoice(owner) {
       try {
@@ -187,73 +134,24 @@ window.__ModuleLoader__.load({
       return age >= -5000 && age < 30000;
     }
 
-    function sleep(ms, signal) {
-      return new Promise(function (resolve, reject) {
-        var timer = setTimeout(resolve, ms);
-        if (signal) {
-          signal.addEventListener(
-            "abort",
-            function () {
-              clearTimeout(timer);
-              var error = new Error("aborted");
-              error.name = "AbortError";
-              reject(error);
-            },
-            { once: true }
-          );
-        }
-      });
-    }
-
     async function requestAudio(text, style, signal) {
-      var base = ttsBase();
-      for (var attempt = 0; attempt < 150; attempt++) {
-        var response;
-        try {
-          response = await fetch(
-            base + "/tts?text=" + encodeURIComponent(text) + "&style=" + encodeURIComponent(style),
-            { signal: signal, cache: "force-cache" }
-          );
-        } catch (error) {
-          if (error && error.name === "AbortError") throw error;
-          throw new Error("TTS 服务未启动（" + base + "）");
-        }
-        if (response.ok) return await response.blob();
-        var payload = null;
-        try {
-          payload = await response.json();
-        } catch (e) {}
-        if (response.status === 503 && payload && payload.loading) {
-          await sleep(2000, signal);
-          continue;
-        }
-        throw new Error(
-          payload && payload.error ? payload.error : "TTS 服务返回 HTTP " + response.status
-        );
+      var response;
+      try {
+        response = await fetch(ttsBase() + "/tts", {
+          method: "POST", signal: signal, cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: text, style: style }),
+        });
+      } catch (err) {
+        if (err.name === "AbortError") throw err;
+        throw new Error("无法连接本地语音插件，请检查 DSH 是否已重启。");
       }
-      throw new Error("语音模型加载超时");
+      if (response.ok) return response.blob();
+      if (response.status === 405) throw new Error("请重启 DeepSeek Harness 加载整条朗读插件。");
+      var data = await response.json().catch(function () { return {}; });
+      throw new Error(data.error || "语音生成失败");
     }
 
-    function truncate(text, max) {
-      return text.length > max ? text.slice(0, max) + "…" : text;
-    }
-
-    var CHIP_STYLE = {
-      display: "inline-flex",
-      alignItems: "center",
-      gap: "5px",
-      maxWidth: "300px",
-      padding: "2px 9px",
-      borderRadius: "999px",
-      border: "1px solid rgba(128,128,128,0.32)",
-      background: "rgba(128,128,128,0.08)",
-      color: "inherit",
-      font: "inherit",
-      fontSize: "12px",
-      lineHeight: "18px",
-      cursor: "pointer",
-      textAlign: "left",
-    };
     var HEADER_BUTTON_STYLE = {
       display: "inline-flex",
       alignItems: "center",
@@ -289,223 +187,86 @@ window.__ModuleLoader__.load({
       var text = matched && matched.text ? matched.text : "";
       var fresh = matched ? isTimeFresh(matched.time) : false;
       var turn = matched && matched.turnNum !== undefined ? matched.turnNum : props.seq;
-      var sentences = React.useMemo(
-        function () {
-          return splitSentences(text || "");
-        },
-        [text]
-      );
+      var reply = React.useMemo(function () {
+        return cleanMarkdown(text).replace(/\s+/g, " ").trim();
+      }, [text]);
 
       var mode = typeof usePlayMode === "function" ? usePlayMode(function (value) { return value; }) : "click";
       var styleState = React.useState(storedStyle);
       var style = styleState[0];
       var setStyle = styleState[1];
-      var playingState = React.useState(-1);
-      var playing = playingState[0];
-      var setPlaying = playingState[1];
-      var loadingState = React.useState(-1);
-      var loading = loadingState[0];
-      var setLoading = loadingState[1];
-      var chainState = React.useState(false);
-      var chaining = chainState[0];
-      var setChaining = chainState[1];
-      var errorState = React.useState("");
-      var error = errorState[0];
-      var setError = errorState[1];
+      var [phase, setPhase] = React.useState("idle");
+      var [error, setError] = React.useState("");
+      var current = React.useRef(null);
+      var busy = phase !== "idle";
 
-      var audioRef = React.useRef(null);
-      var abortRef = React.useRef(null);
-      var urlRef = React.useRef(null);
-      var runRef = React.useRef(0);
-      var chainRef = React.useRef(false);
-      var sentencesRef = React.useRef(sentences);
-      var styleRef = React.useRef(style);
-      var modeRef = React.useRef(mode);
-      var freshRef = React.useRef(fresh);
-      var autoDecisionRef = React.useRef(false);
-      sentencesRef.current = sentences;
-      styleRef.current = style;
-      modeRef.current = mode;
-      freshRef.current = fresh;
-
-      React.useEffect(function () {
-        var audio = new Audio();
-        audio.preload = "auto";
-        audioRef.current = audio;
-        window.addEventListener("jingjing-stop", cancelCurrent);
-        return function () {
-          runRef.current += 1;
-          chainRef.current = false;
-          if (abortRef.current) abortRef.current.abort();
-          audio.pause();
-          audio.src = "";
-          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-          window.removeEventListener("jingjing-stop", cancelCurrent);
-          audioRef.current = null;
-        };
-      }, []);
-
-      function cancelCurrent() {
-        runRef.current += 1;
-        chainRef.current = false;
-        setChaining(false);
-        if (abortRef.current) {
-          abortRef.current.abort();
-          abortRef.current = null;
+      function stop() {
+        var job = current.current;
+        if (!job) return;
+        current.current = null;
+        job.controller.abort();
+        if (job.audio) {
+          job.audio.onended = job.audio.onerror = null;
+          job.audio.pause();
+          job.audio.removeAttribute("src");
         }
-        var audio = audioRef.current;
-        if (audio) {
-          audio.onended = null;
-          audio.onerror = null;
-          audio.pause();
-        }
-        setPlaying(-1);
-        setLoading(-1);
+        if (job.url) URL.revokeObjectURL(job.url);
+        setPhase("idle");
       }
 
-      async function playIndex(index, chainMode) {
-        cancelCurrent();
-        var run = runRef.current;
-        var all = sentencesRef.current;
-        if (index < 0 || index >= all.length) {
-          chainRef.current = false;
-          setChaining(false);
-          return;
-        }
-        chainRef.current = chainMode;
-        setChaining(chainMode);
+      async function playReply() {
+        if (current.current) { stop(); return; }
+        window.dispatchEvent(new Event("jingjing-stop"));
+        var job = { controller: new AbortController() };
+        current.current = job;
         setError("");
-        setLoading(index);
-        var controller = new AbortController();
-        abortRef.current = controller;
+        setPhase("loading");
         try {
-          var blob = await requestAudio(all[index], styleRef.current, controller.signal);
-          if (run !== runRef.current) return;
-          var audio = audioRef.current;
-          if (!audio) return;
-          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-          var url = URL.createObjectURL(blob);
-          urlRef.current = url;
-          audio.onended = function () {
-            if (run !== runRef.current) return;
-            if (chainRef.current && index + 1 < sentencesRef.current.length) {
-              playIndex(index + 1, true);
-            } else {
-              chainRef.current = false;
-              setChaining(false);
-              setPlaying(-1);
-              setLoading(-1);
-            }
+          var blob = await requestAudio(reply, style, job.controller.signal);
+          if (current.current !== job) return;
+          job.url = URL.createObjectURL(blob);
+          job.audio = new Audio(job.url);
+          job.audio.onended = stop;
+          job.audio.onerror = function () {
+            if (current.current === job) { stop(); setError("音频播放失败"); }
           };
-          audio.onerror = function () {
-            if (run !== runRef.current) return;
-            chainRef.current = false;
-            setChaining(false);
-            setPlaying(-1);
-            setLoading(-1);
-            setError("音频播放失败");
-          };
-          audio.src = url;
-          await audio.play();
-          if (run !== runRef.current) {
-            audio.pause();
-            return;
-          }
-          setLoading(-1);
-          setPlaying(index);
+          await job.audio.play();
+          if (current.current === job) setPhase("playing");
         } catch (err) {
-          if (err && err.name === "AbortError") return;
-          if (run !== runRef.current) return;
-          chainRef.current = false;
-          setChaining(false);
-          setPlaying(-1);
-          setLoading(-1);
-          setError(err && err.message ? err.message : String(err));
+          if (current.current !== job) return;
+          stop();
+          setError(err.message || "播放失败");
         }
-      }
-
-      function toggleIndex(index) {
-        if (loading === index || playing === index) {
-          cancelCurrent();
-          return;
-        }
-        playIndex(index, false);
-      }
-
-      function toggleAll() {
-        if (chainRef.current) {
-          cancelCurrent();
-          return;
-        }
-        playIndex(0, true);
       }
 
       function changeStyle(event) {
+        stop();
         var next = event.target.value;
         setStyle(next);
-        try {
-          window.localStorage.setItem("dsh.jingjing.style", next);
-        } catch (e) {}
-        if (chainRef.current || playing >= 0 || loading >= 0) cancelCurrent();
+        try { window.localStorage.setItem("dsh.jingjing.style", next); } catch (e) {}
       }
 
-      // Auto-play only the freshly completed final reply, once per turn.
-      React.useEffect(
-        function () {
-          if (autoDecisionRef.current) return;
-          if (!sentences.length) return;
-          autoDecisionRef.current = true;
-          if (modeRef.current !== "auto" || !freshRef.current) return;
-          var key = String(sessionId) + ":" + String(turn);
+      React.useEffect(function () {
+        window.addEventListener("jingjing-stop", stop);
+        return function () {
+          window.removeEventListener("jingjing-stop", stop);
+          stop();
+        };
+      }, [sessionId, turn, reply]);
+
+      React.useEffect(function () {
+        if (!reply || !fresh) return;
+        var key = String(sessionId) + ":" + String(turn);
+        if (AUTO_PLAYED.has(key)) return;
+        var timer = setTimeout(function () {
           if (AUTO_PLAYED.has(key)) return;
           AUTO_PLAYED.add(key);
-          playIndex(0, true);
-        },
-        [sentences]
-      );
+          if (mode === "auto" && !current.current) playReply();
+        }, 100);
+        return function () { clearTimeout(timer); };
+      }, [sessionId, turn, reply, fresh, mode]);
 
-      if (!sentences.length) return null;
-
-      var chips = sentences.map(function (sentence, index) {
-        var active = playing === index || loading === index;
-        var chipStyle = active
-          ? Object.assign({}, CHIP_STYLE, {
-              borderColor: "rgba(79,140,255,0.75)",
-              background: "rgba(79,140,255,0.15)",
-            })
-          : CHIP_STYLE;
-        return h(
-          "button",
-          {
-            key: index,
-            type: "button",
-            title: sentence,
-            "aria-label": "播放第 " + (index + 1) + " 句：" + sentence,
-            onClick: function () {
-              toggleIndex(index);
-            },
-            style: chipStyle,
-          },
-          h(
-            "span",
-            { style: { flex: "none", width: "12px", textAlign: "center", opacity: 0.85 } },
-            loading === index ? "…" : playing === index ? "⏸" : "▶"
-          ),
-          h(
-            "span",
-            {
-              style: {
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                maxWidth: "262px",
-              },
-            },
-            truncate(sentence, 24)
-          )
-        );
-      });
-
+      if (!reply) return null;
       var options = STYLES.map(function (pair) {
         return h("option", { key: pair[0], value: pair[0] }, pair[1]);
       });
@@ -551,11 +312,11 @@ window.__ModuleLoader__.load({
             "button",
             {
               type: "button",
-              onClick: toggleAll,
+              onClick: playReply,
               style: HEADER_BUTTON_STYLE,
-              title: "从第一句开始连续朗读",
+              title: "完整生成后一次播放",
             },
-            chaining ? "■ 停止" : "▶ 全部连播"
+            phase === "loading" ? "生成中 · 取消" : busy ? "■ 停止" : "▶ 整条播放"
           ),
           h(
             "button",
@@ -586,9 +347,8 @@ window.__ModuleLoader__.load({
               options
             )
           ),
-          h("span", { style: { opacity: 0.55, whiteSpace: "nowrap" } }, sentences.length + " 句")
+          h("span", { style: { opacity: 0.55, whiteSpace: "nowrap" } }, reply.length + " 字")
         ),
-        h("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, chips),
         error
           ? h(
               "div",
@@ -623,7 +383,7 @@ window.__ModuleLoader__.load({
           h(
             "div",
             { style: { opacity: 0.6, fontSize: "0.9em", marginTop: "2px" } },
-            "助手回复完成后自动播放，或只在你点击句子时播放。"
+            "助手回复完成后自动播放，或只在你点击整条播放时播放。"
           )
         ),
         h(

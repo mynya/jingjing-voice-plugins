@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
   鲸鲸语音 (Jingjing Voice) 三端全自动一键安装脚本 (Antigravity / Codex / DeepSeek Harness)
-  自动下载 Breeze-TTS-2.cpp 引擎、轻量版 Q4_K GGUF 模型、以及原仓库 mynya/jingjing-voice 官方音色母带并预编码。
+  自动下载 Breeze-TTS-2.cpp 引擎、Q8_0 GGUF 模型、以及原仓库 mynya/jingjing-voice 官方音色母带并预编码。
 .EXAMPLE
   .\install.ps1
-  .\install.ps1 -Platform auto -VoiceDir "D:\Codex\JingVoice" -ModelVariant q4_k
+  .\install.ps1 -Platform auto -VoiceDir "D:\Codex\JingVoice" -ModelVariant q8_0
   .\install.ps1 -Platform all -HfMirror "https://hf-mirror.com"
 #>
 param(
@@ -12,11 +12,12 @@ param(
   [string]$Platform = "auto",
   [string]$VoiceDir = "",
   [ValidateSet("q4_k", "q4_k-dd2", "q6_k", "q8_0")]
-  [string]$ModelVariant = "q4_k",
+  [string]$ModelVariant = "q8_0",
   [string]$HfMirror = "",
   [ValidateRange(1024,65535)]
   [int]$DshPort = 8774,
   [switch]$SkipDownload,
+  [switch]$SkipTest,
   [switch]$SkipShortcut
 )
 
@@ -44,7 +45,6 @@ $MODEL_FILE_MAP = @{
 $MODEL_REMOTE_FILE = $MODEL_FILE_MAP[$ModelVariant]
 
 $VoiceDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VoiceDir)
-$ExplicitVariant = $PSBoundParameters.ContainsKey('ModelVariant')
 $Hashes = @{
   "breeze-tts-2-q4_k-dd2.gguf" = "6d675f8c1ce43bdd368489e9c9f52a725e9ede23e3bbf338ec5c9c31d8169cf0"
   "breeze-tts-2-q4_k.gguf" = "483418fbbb438f5f1c08dbe2b017e42db0f1d126765cd3f772d8622a30a4915c"
@@ -123,7 +123,7 @@ function Download-FileWithFallback([string[]]$Urls, [string]$DestPath, [string]$
 }
 
 function Ensure-EngineModelAndVoices {
-  Write-Host "`n[1/3] 准备本地引擎、轻量版模型与官方鲸鱼娘音色..." -ForegroundColor Cyan
+  Write-Host "`n[1/3] 准备本地引擎、共享模型与官方鲸鱼娘音色..." -ForegroundColor Cyan
   Write-Host "  声音模型原仓库：$JING_REF_REPO (原作者：B站 @萌音nya，非商用)" -ForegroundColor DarkCyan
   New-Item -ItemType Directory -Force -Path $VoiceDir, (Join-Path $VoiceDir "bin"), (Join-Path $VoiceDir "voices"), (Join-Path $VoiceDir "audio") | Out-Null
 
@@ -151,14 +151,13 @@ function Ensure-EngineModelAndVoices {
     Write-Host "  [OK] 推理引擎：$cliExe" -ForegroundColor Green
   }
 
-  # 2. Breeze-TTS-2 lightweight GGUF model (default: Q4_K ~2.4GB)
+  # 2. Breeze-TTS-2 shared GGUF model (default: Q8_0, 3.32 GiB)
   $modelPath = Join-Path $VoiceDir "model.gguf"
   $current = $null
   if (Test-Path $modelPath) {
     $digest = (Get-FileHash -LiteralPath $modelPath -Algorithm SHA256).Hash
     $current = $MODEL_FILE_MAP.Values | Where-Object { $Hashes[$_] -eq $digest }
     if (-not $current) { throw "已有模型不匹配已知 SHA256，保留原文件。请另选 -VoiceDir 或移走 $modelPath" }
-    if (-not $ExplicitVariant) { $MODEL_REMOTE_FILE = $current }
   }
   if ($current -ne $MODEL_REMOTE_FILE) {
     $candidate = Join-Path $VoiceDir $MODEL_REMOTE_FILE
@@ -173,7 +172,7 @@ function Ensure-EngineModelAndVoices {
       }
       $urls += "https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
       $urls += "https://hf-mirror.com/HoppouAI/Breeze-TTS-2.cpp/resolve/main/$MODEL_REMOTE_FILE"
-      $ok = Download-FileWithFallback $urls $candidate "Breeze-TTS-2 轻量版模型 ($MODEL_REMOTE_FILE)" $Hashes[$MODEL_REMOTE_FILE]
+      $ok = Download-FileWithFallback $urls $candidate "Breeze-TTS-2 共享模型 ($MODEL_REMOTE_FILE)" $Hashes[$MODEL_REMOTE_FILE]
       if (-not $ok) {
         throw "下载模型 $MODEL_REMOTE_FILE 失败，请手动下载并保存到 $candidate"
       }
@@ -190,7 +189,7 @@ function Ensure-EngineModelAndVoices {
   Write-Host "  当前模型：$MODEL_REMOTE_FILE"
   if (Test-Path $modelPath) {
     $gb = [Math]::Round((Get-Item $modelPath).Length / 1GB, 2)
-    Write-Host "  [OK] 模型文件：$modelPath ($gb GB)" -ForegroundColor Green
+    Write-Host "  [OK] 模型文件：$modelPath ($gb GiB)" -ForegroundColor Green
   }
 
   # 3. Official Jingjing reference clips from https://github.com/mynya/jingjing-voice + pre-encode .breeze voices
@@ -242,6 +241,7 @@ function Install-Shared {
     }
     if ($pyw -and (Test-Path $pyw)) {
       $desktop = [Environment]::GetFolderPath("Desktop")
+      if (!$desktop -or !(Test-Path $desktop)) { Write-Warning "当前账户没有桌面，请直接运行 playback.py"; return }
       $lnkPath = Join-Path $desktop "鲸鲸语音设置.lnk"
       $sh = New-Object -ComObject WScript.Shell
       $lnk = $sh.CreateShortcut($lnkPath)
@@ -264,7 +264,7 @@ function Install-Antigravity {
 
   Push-Location $dest
   try {
-    npm.cmd install --no-audit --no-fund
+    npm.cmd ci --no-audit --no-fund
     if ($LASTEXITCODE) { throw "npm install 失败" }
     node ui\build.mjs
     if ($LASTEXITCODE) { throw "构建界面失败" }
@@ -346,14 +346,15 @@ function Install-Codex {
     }
     throw
   }
-  Write-Host "  [OK] 请在 Codex 设置 > Hooks 审阅鲸鲸语音的 UserPromptSubmit，信任后新开对话。" -ForegroundColor Green
+  Write-Host "  [OK] 请在 Codex 设置 > Hooks 审阅鲸鲸语音的 SessionStart 和 UserPromptSubmit，信任后新开对话。" -ForegroundColor Green
 }
 
 function Install-DSH {
   Write-Host "`n[DeepSeek Harness] 安装 dsh-jingjing-voice 插件..." -ForegroundColor Cyan
   $dshPlugins = Join-Path $env:USERPROFILE ".dsh\plugins\dsh-jingjing-voice"
   New-Item -ItemType Directory -Force -Path $dshPlugins | Out-Null
-  Copy-Item (Join-Path $RepoRoot "platforms\deepseek-harness\*") $dshPlugins -Recurse -Force
+  Get-ChildItem (Join-Path $RepoRoot "platforms\deepseek-harness") | Where-Object { $_.Name -notin @("node_modules",".cache") } |
+    Copy-Item -Destination $dshPlugins -Recurse -Force
 
   $idx = Join-Path $dshPlugins "index.js"
   if (Test-Path $idx) {
@@ -383,11 +384,33 @@ function Install-DSH {
       }
     }
     if ($null -eq $pkg.dsh.profile.bundles) { throw "未识别 DSH profile，未改写 $pkgPath" }
-    Copy-Item -LiteralPath $pkgPath -Destination "$pkgPath.jing-backup" -Force
+    $backupPath = "$pkgPath.jing-$([guid]::NewGuid().ToString('N')).bak"
+    Copy-Item -LiteralPath $pkgPath -Destination $backupPath
     Write-Utf8 $pkgPath ($pkg | ConvertTo-Json -Depth 100)
-    Write-Host "  [OK] 已注册到 $pkgPath（请在 $profileDir 运行 pnpm install 并重启 DeepSeek Harness）" -ForegroundColor Green
+    Push-Location $profileDir
+    try {
+      $bundled = Get-Process 'DeepSeek Harness' -ErrorAction SilentlyContinue |
+        Where-Object Path | Select-Object -First 1 -ExpandProperty Path
+      if ($bundled) {
+        $bundled = Join-Path (Split-Path $bundled) 'resources\runtime\primary-runtime\dependencies\pnpm\bin\pnpm.cjs'
+      }
+      if (Get-Command pnpm.cmd -ErrorAction SilentlyContinue) {
+        pnpm.cmd install --no-frozen-lockfile
+      } elseif ($bundled -and (Test-Path $bundled)) {
+        node $bundled install --no-frozen-lockfile
+      } else {
+        npx.cmd --yes pnpm@10.28.0 install --no-frozen-lockfile
+      }
+      if ($LASTEXITCODE) { throw "DSH 依赖安装失败" }
+      node -e "import('dsh-jingjing-voice').then(m=>{if(typeof m.apply!=='function')process.exit(1)})"
+      if ($LASTEXITCODE) { throw "DSH 插件未能加载" }
+    } catch {
+      Copy-Item -LiteralPath $backupPath -Destination $pkgPath -Force
+      throw
+    } finally { Pop-Location }
+    Write-Host "  [OK] 已注册并验证 DSH 插件，请完整退出并重新打开 DeepSeek Harness。" -ForegroundColor Green
   } else {
-    Write-Host "  [WARN] 已复制到 $dshPlugins（未找到 desktop profile，请手动注册）" -ForegroundColor Yellow
+    throw "未找到 DSH desktop profile，请先启动一次 DeepSeek Harness"
   }
 }
 
@@ -397,8 +420,8 @@ if ($Platform -eq "all") {
 } elseif ($Platform -eq "auto") {
   if (Test-Path (Join-Path $env:USERPROFILE ".gemini")) { $targets += "antigravity" }
   if (Test-Path (Join-Path $env:USERPROFILE ".codex"))  { $targets += "codex" }
-  if (Test-Path (Join-Path $env:USERPROFILE ".dsh"))    { $targets += "dsh" }
-  if ($targets.Count -eq 0) { $targets = @("antigravity") }
+  if (Test-Path (Join-Path $env:USERPROFILE ".dsh\profiles\desktop\package.json"))    { $targets += "dsh" }
+  if ($targets.Count -eq 0) { throw "未发现支持的客户端，请启动客户端后重试或指定 -Platform" }
 } else {
   $targets = @($Platform)
 }
@@ -406,8 +429,31 @@ if ($Platform -eq "all") {
 Write-Host "=== 鲸鲸语音 (Jingjing Voice) 三端一键安装 ===" -ForegroundColor Cyan
 Write-Host "目标平台：$($targets -join ', ') | 安装目录：$VoiceDir | 模型规格：$ModelVariant" -ForegroundColor White
 
+if ($targets -contains "codex") {
+  if (!(Get-Command codex -ErrorAction SilentlyContinue)) { throw "请先安装支持 plugin 命令的 Codex CLI" }
+}
+if ($targets -contains "dsh" -or $targets -contains "antigravity") {
+  node -e "if(Number(process.versions.node.split('.')[0])<22)process.exit(1)"
+  if ($LASTEXITCODE -or !(Get-Command npm.cmd -ErrorAction SilentlyContinue)) { throw "需要 Node.js 22 或更高版本和 npm" }
+}
+python -I -c "import sys, tkinter, winsound;sys.exit(sys.version_info < (3,9))"
+if ($LASTEXITCODE) { throw "需要 Windows Python 3.9+，包含 Tk、winsound 和 pythonw" }
+
 Ensure-EngineModelAndVoices
 Install-Shared
+
+if (!$SkipTest) {
+  Push-Location $VoiceDir
+  try {
+    $cli = Join-Path $VoiceDir "bin\breeze-tts-2-$BREEZE_RELEASE_TAG-windows-x64-vulkan\breeze-cli.exe"
+    $sample = Join-Path $VoiceDir ("audio\check-" + [guid]::NewGuid().ToString("N") + ".wav")
+    & $cli "model.gguf" --te-cpu --voice jing --seed 42 --text "你好。今天过得怎么样？" --output $sample
+    if ($LASTEXITCODE) { throw "本地语音自检失败" }
+    python -I -c "import wave,sys; w=wave.open(sys.argv[1]); sys.exit(0 if w.getparams()[:3]==(1,2,24000) and w.getnframes()>2400 and any(w.readframes(w.getnframes())) else 1)" $sample
+    if ($LASTEXITCODE) { throw "自检音频无效" }
+    Write-Host "  [OK] 本地合成测试通过：$sample"
+  } finally { Pop-Location }
+}
 
 Write-Host "`n[3/3] 安装平台插件..." -ForegroundColor Cyan
 foreach ($t in $targets) {

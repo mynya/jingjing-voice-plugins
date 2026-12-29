@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "鲸鲸朗读",
-    "description": "为每条助手回复添加逐句播放按钮和自动/点击播放设置，使用本地 Breeze-TTS-2.cpp 与 jingjing-voice 声音模型合成。"
+    "description": "为每条助手回复添加整条播放按钮和自动/点击播放设置，使用本地 Breeze-TTS-2.cpp 与 jingjing-voice 声音模型合成。"
   }
 }

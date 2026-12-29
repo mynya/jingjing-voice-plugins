@@ -224,9 +224,10 @@ function buildWavFromPcm(pcmBuffers, sampleRate = 24000) {
   return Buffer.concat([header, data]);
 }
 
-function runCliOnce(args, timeoutMs = 180000) {
+function runCliOnce(args, signal, timeoutMs = 420000) {
   return new Promise((resolve, reject) => {
     const child = spawn(BREEZE_CLI, args, {
+      signal,
       cwd: JINGVOICE_DIR,
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
@@ -265,7 +266,7 @@ function queueSynth(task) {
   return run;
 }
 
-async function synthesize(text, requestedStyle) {
+async function synthesize(text, requestedStyle, signal) {
   const resolvedStyle =
     requestedStyle === "auto" || !STYLE_DEFS[requestedStyle]
       ? detectStyleFromText(text)
@@ -276,7 +277,7 @@ async function synthesize(text, requestedStyle) {
     : "jing";
 
   const key = createHash("sha256")
-    .update(`cli\n${statSync(MODEL).size}\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
+    .update(`full-v1\n${statSync(MODEL).size}\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
     .digest("hex");
   const file = path.join(CACHE_DIR, key + ".wav");
   if (existsSync(file) && statSync(file).size > 44) return file;
@@ -287,10 +288,11 @@ async function synthesize(text, requestedStyle) {
     if (!existsSync(MODEL)) throw new Error("找不到 model.gguf: " + MODEL);
 
     mkdirSync(CACHE_DIR, { recursive: true });
-    const chunks = splitChunks(text, 100);
+    const chunks = splitChunks(text, 160);
     const pcmParts = [];
 
     for (const chunk of chunks) {
+      signal.throwIfAborted();
       const partFile = path.join(CACHE_DIR, `part_${randomBytes(6).toString("hex")}.wav`);
       const args = [
         MODEL,
@@ -309,7 +311,7 @@ async function synthesize(text, requestedStyle) {
         args.push("--instruction", def.instruction, "--cfg-scale", String(def.cfg || 2.0));
       }
       try {
-        await runCliOnce(args);
+        await runCliOnce(args, signal);
         if (!existsSync(partFile)) throw new Error("breeze-cli 未输出音频");
         pcmParts.push(extractWavPcm(readFileSync(partFile)));
       } finally {
@@ -360,7 +362,7 @@ export function apply(ctx) {
           if (url.pathname === "/health") {
             return sendJson(response, 200, {
               ok: true,
-              server: "jingjing-voice-node/2.0",
+              server: "jingjing-voice-node/2.1-full",
               engine: "breeze-cli --te-cpu",
               model: MODEL,
               playMode: readSharedPlayMode(),
@@ -391,22 +393,35 @@ export function apply(ctx) {
           if (url.pathname !== "/tts") {
             return sendJson(response, 404, { ok: false, error: "not found" });
           }
-          if (request.method !== "GET") {
-            return sendJson(response, 405, { ok: false, error: "use GET" });
-          }
-          const text = (url.searchParams.get("text") || "").trim();
-          const style = url.searchParams.get("style") || "auto";
-          if (!text) return sendJson(response, 400, { ok: false, error: "missing text" });
-          if (text.length > 400) {
-            return sendJson(response, 413, { ok: false, error: "text too long (max 400 chars)" });
-          }
-          if (style !== "auto" && !STYLE_DEFS[style]) {
+          let body;
+          if (request.method === "POST") {
+            const parts = [];
+            let size = 0;
+            for await (const part of request) {
+              size += part.length;
+              if (size > 65536) return sendJson(response, 413, {error:"请求过长"});
+              parts.push(part);
+            }
+            try { body = JSON.parse(Buffer.concat(parts).toString("utf8")); }
+            catch { return sendJson(response, 400, {error:"无效的朗读请求"}); }
+          } else if (request.method === "GET") {
+            body = Object.fromEntries(url.searchParams);
+          } else return sendJson(response, 405, {error:"use POST or GET"});
+          const text = typeof body?.text === "string" ? body.text.trim() : "";
+          const style = body?.style || "auto";
+          if (!text) return sendJson(response, 400, {error:"没有可朗读的文字"});
+          if (text.length > 8000) return sendJson(response, 413, {error:"正文超过 8000 字，请缩短后再试"});
+          if (typeof style !== "string" || (style !== "auto" && !Object.hasOwn(STYLE_DEFS, style))) {
             return sendJson(response, 400, { ok: false, error: "unknown style " + style });
           }
-          const file = await synthesize(text, style);
+          const controller = new AbortController();
+          response.once("close", () => controller.abort());
+          const file = await synthesize(text, style, controller.signal);
+          if (response.destroyed) return;
           if (disposed) return sendJson(response, 503, { ok: false, error: "shutting down" });
           return sendAudio(response, file);
         } catch (error) {
+          if (response.destroyed) return;
           log("tts request failed:", error);
           if (!response.headersSent) {
             return sendJson(response, 502, {

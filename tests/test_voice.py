@@ -1,5 +1,5 @@
 """Windows smoke tests without a model, network access or audible playback."""
-import runpy
+import runpy, json, subprocess, sys, os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +10,18 @@ SKILL = ROOT / "platforms/codex/skills/voice"
 
 
 class VoiceTests(unittest.TestCase):
+    def test_hooks(self):
+        plugin = SKILL.parents[1]
+        hooks = json.loads((plugin / "hooks/hooks.json").read_text(encoding="utf8"))["hooks"]
+        for event in ("UserPromptSubmit", "SessionStart"):
+            self.assertIn(event, hooks)
+            result = subprocess.run([sys.executable, "-I", str(plugin / "hooks/prompt.py")],
+                input=json.dumps({"hook_event_name": event}), text=True, capture_output=True,
+                env=dict(os.environ, PLUGIN_ROOT=str(plugin)), check=True)
+            info = json.loads(result.stdout)["hookSpecificOutput"]
+            self.assertEqual(info["hookEventName"], event)
+            self.assertIn("say.py", info["additionalContext"])
+
     def test_styles(self):
         detect = runpy.run_path(str(SKILL / "say.py"))["detect_style"]
         for phrase, expected in zip(

@@ -1,68 +1,30 @@
-# 鲸鲸语音 (Jingjing Voice) — 三端整合插件 v1.1.0
+# 鲸鲸语音 · Windows 三端插件 v1.2.0
 
-一套面向 **Antigravity**、**Codex**、**DeepSeek Harness (DSH)** 的本地鲸鱼娘（Breeze TTS 2）语音播报整合项目。
+把下面这句话发给能访问本机文件和执行命令的 AI 即可开始。
 
-**可让 AI 运行安装脚本**：安装脚本会自动配齐 **Breeze-TTS-2.cpp Vulkan 引擎** + **Breeze 轻量版 `Q4_K` 模型（约 2.4 GB，支持镜像与断点续传）** + **官方鲸鱼娘 10s 音色母带（调用自 [mynya/jingjing-voice](https://github.com/mynya/jingjing-voice)）并自动预编码**，首次启用请完成下方平台步骤。
+> 请按 https://github.com/mynya/jingjing-voice-plugins/blob/main/INSTALL_FOR_AI.md 为我安装或升级鲸鲸语音，给本机已安装的客户端共用一份本地 Q8 模型，完成后验证播放并告诉我还需哪些授权。
 
----
+支持 Antigravity、Codex 和 DeepSeek Harness 桌面版。首次安装默认点击播放，可在桌面“鲸鲸语音设置”切换自动播放。三端共用 Breeze TTS 2 Q8_0、两份鲸鲸音色和播放偏好，模型只在合成时加载。自动语气根据文字关键词选择，也可以指定自然、开心、轻柔、调侃、害羞、撒娇或委屈。
 
-## 核心特性
+| 客户端 | 播放方式 | 首次启用 |
+| --- | --- | --- |
+| Codex | 回复末尾附 WAV 播放器 | 在设置 → Hooks 审阅并信任鲸鲸插件的 SessionStart 和 UserPromptSubmit，然后新开对话 |
+| Antigravity | MCP 工具显示播放条，手动模式点击后合成 | 刷新插件或重启，按客户端提示授权工具 |
+| DeepSeek Harness | 整条回复生成完再播放，能取消、停止和重播 | 完整退出并重新打开 DSH，看到“整条播放”即为新版 |
 
-- **自动准备资源**：自动拉取 Breeze 轻量版 `Q4_K` 模型与 [mynya/jingjing-voice](https://github.com/mynya/jingjing-voice) 官方参考音色，预编码为 `jing.breeze` / `jing-xie.breeze` 后即装即播。
-- **三端同款离线引擎**：统一采用 `breeze-cli.exe --te-cpu` 按需合成 24kHz WAV，模型无需常驻服务、用完即释放显存，NVIDIA / AMD / Intel 显卡通用。
-- **自动情绪识别**：支持 `auto`（自动识别情绪）、`natural`（自然）、`happy`（开心）、`soft`（轻柔）、`tease`（慵懒调侃）、`shy`（傲娇害羞）、`cling`（撒娇）、`sad`（委屈哭腔）。
-- **三端共享播放设置**：通过 `playback.txt` 与桌面 **`鲸鲸语音设置.lnk`** 同步「点击播放 / 自动播放」模式，DSH 每 4 秒轮询一次。桌面停止按钮控制系统朗读和 DSH 播放，内嵌播放器请用自身的暂停键。
+Codex 的两个钩子会提醒 AI 附上音频。中断、工具权限和严格输出格式仍可能导致回复没有播放器。Antigravity 和 Codex 会略去不适合朗读的代码等内容。DSH 使用本机缓存代理，超过 160 字的长文在内部按段合成，最终只返回一份 WAV，最多 8000 个字符。不同客户端的文本处理、硬件和驱动可能影响成品与耗时。
 
----
+## 手动安装
 
-## 发给 AI 一句话安装
+Windows x64，建议有至少 10 GiB 可用空间和支持 Vulkan 的显卡。使用 Windows Python 3.9+（带 Tk、pythonw），Antigravity 和 DSH 需要 Node.js 22.13+ 与 npm，Codex 需要支持 plugin 的 CLI。先启动过目标客户端，以便识别配置目录。
 
-无论你在 **Antigravity**、**Codex** 还是 **DeepSeek Harness** 中，直接把下面这句话发给 AI：
-
-> 帮我安装 https://github.com/mynya/jingjing-voice-plugins （按仓库里的 `INSTALL_FOR_AI.md` 全自动配置轻量版模型、官方音色和当前平台插件）。
-
----
-
-## 安装与升级须知
-
-支持 Windows x64，需 Python 3（含 Tk 和 pythonw）、Git。Antigravity 需要 Node.js 和 npm，Codex 需要支持 plugin 命令的 CLI。新版安装器校验下载文件的 SHA256，修复旧版引擎重复目录。已有已知型号时保留当前模型，显式指定 -ModelVariant 才会切换，旧模型保留在同目录供切回。未知模型不会被覆盖。
-
-- **Codex** 使用 local-jing 本地市场。旧版同名的独立鲸鲸市场会迁移到语音目录下的 codex-market，原目录保留。首次安装或提示需要审阅时，打开设置 → Hooks，检查并信任鲸鲸语音 UserPromptSubmit，随后新开会话。插件通过提示请求生成音频，不能保证每条消息都有按钮。
-- **Antigravity** 安装完成后刷新鲸鲸语音 MCP 服务或重启客户端。已修复自定义目录、配置文件编码与手动播放回退。
-- **DeepSeek Harness** 在用户目录下的 .dsh/profiles/desktop 运行 pnpm install 后重启。客户端使用本机 127.0.0.1:8774 缓存代理，可通过 -DshPort 18774 同时修改前后端端口。代理随插件运行，合成引擎按需启动。
-
-## 手动一键安装（Windows PowerShell）
-
-```powershell
-git clone https://github.com/mynya/jingjing-voice-plugins.git jingjing-voice-plugins
+~~~powershell
+git clone https://github.com/mynya/jingjing-voice-plugins.git
 cd jingjing-voice-plugins
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+~~~
 
-# 全自动安装：下载轻量版 Q4_K 模型 + 调用 mynya/jingjing-voice 官方音色 + 自动检测并安装三端插件
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-
-# 国内网络可加镜像加速；也可选 q4_k-dd2（短句更快）或 q8_0（高精度）
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -ModelVariant q4_k -HfMirror "https://hf-mirror.com"
-```
-
-> 注：因 GitHub 单文件上限为 100 MB，2.4 GB 的 `Q4_K` GGUF 模型与 60 MB+ 的 Vulkan 引擎包无法直接存放在 Git 仓库内，而是由 `install.ps1` 在安装时**全自动拉取、断点续传、解压并预编码**。
-
----
-
-## 仓库结构
-
-```text
-├── README.md                    # 项目说明与一句话安装指引
-├── INSTALL_FOR_AI.md            # 给三端 AI 助手读取的全自动安装剧本
-├── install.ps1                  # 全自动安装脚本（引擎 + 轻量版模型 + 官方音色预编码 + 三端插件）
-├── shared/
-│   └── playback.py              # 三端共享的 Windows 播放与桌面设置窗口
-└── platforms/
-    ├── antigravity/             # Antigravity 插件（MCP App 聊天播放条 + 设置面板 + 规则）
-    ├── codex/                   # Codex 插件（skills/voice + UserPromptSubmit Hook）
-    └── deepseek-harness/        # DeepSeek Harness 插件（输入框常驻开关 + 逐句播放条 + 磁盘缓存代理）
-```
-
----
+默认识别已配置的客户端。首次下载模型约 3.57 GB，安装时检查 SHA256，预编码参考音并生成本地测试音频。重复安装复用已校验的资源。默认升级会把已知的旧规格切到 Q8，并保留旧版模型文件。若用户另选其他规格，请显式使用 -ModelVariant。详细安装步骤、镜像和端口选项见 [AI 安装指南](INSTALL_FOR_AI.md)。
 
 ## 音色来源、致谢与非商用声明
 
