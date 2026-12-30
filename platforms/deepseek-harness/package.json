@@ -1,6 +1,6 @@
 {
   "name": "dsh-jingjing-voice",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Adds one full-reply play button under assistant replies, using the local jingjing-voice (Breeze-TTS-2.cpp) model.",
@@ -17,6 +17,7 @@
   },
   "files": [
     "index.js",
+    "tone.mjs",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -27,7 +28,7 @@
   "dsh": {
     "id": "dsh-jingjing-voice",
     "name": "鲸鲸朗读",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "description": "为助理回复添加整条播放按钮与自动播放设置，使用本地 Breeze-TTS-2.cpp 与 jingjing-voice 声音模型。",
     "permissions": "客户端整条播放按钮；启动本地 Breeze 语音服务；读取/写入播放方式设置",
     "client": {

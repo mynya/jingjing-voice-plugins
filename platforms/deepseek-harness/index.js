@@ -90,27 +90,7 @@ const STYLE_DEFS = {
   },
 };
 
-function detectStyleFromText(text) {
-  if (!text || typeof text !== "string") return "natural";
-  const t = text.trim();
-  if (/(\[叹气\]|对不起|抱歉|遗憾|可惜|难过|委屈|哽咽|哭|失败了|出错了|没成功)/.test(t)) {
-    return "sad";
-  }
-  if (/(害羞|脸红|不好意思|才不是|别夸|傲娇|怪不好意思|讨厌啦)/.test(t)) {
-    return "shy";
-  }
-  if (/(撒娇|抱抱|舍不得|别走|想你)/.test(t)) return "cling";
-  if (/(陪你|别走|想你|辛苦了|早点休息|歇一会儿|抱抱|舍不得|晚安|摸摸)/.test(t)) {
-    return "soft";
-  }
-  if (/(\[笑\]|哟[，,！! ]|大忙人|终于想起|哼[，,！! ]|得意|嘴硬|调侃|屑|居然|哈哈|嘿嘿)/.test(t)) {
-    return "tease";
-  }
-  if (/(太好了|搞定|成功啦|成功了|恭喜|太棒|太赞|开心|惊喜|好耶|哇[，,！! ]|完美)/.test(t)) {
-    return "happy";
-  }
-  return "natural";
-}
+import { detectStyleFromText } from "./tone.mjs";
 
 function readSharedPlayMode() {
   try {
@@ -267,17 +247,17 @@ function queueSynth(task) {
 }
 
 async function synthesize(text, requestedStyle, signal) {
-  const resolvedStyle =
-    requestedStyle === "auto" || !STYLE_DEFS[requestedStyle]
+  const automatic = requestedStyle === "auto" || !Object.hasOwn(STYLE_DEFS, requestedStyle);
+  const resolvedStyle = automatic
       ? detectStyleFromText(text)
       : requestedStyle;
   const def = STYLE_DEFS[resolvedStyle] || STYLE_DEFS.natural;
-  const voiceName = existsSync(path.join(VOICES_DIR, def.voice + ".breeze"))
+  const voiceName = !automatic && existsSync(path.join(VOICES_DIR, def.voice + ".breeze"))
     ? def.voice
     : "jing";
 
   const key = createHash("sha256")
-    .update(`full-v1\n${statSync(MODEL).size}\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
+    .update(`full-v2-${automatic}\n${statSync(MODEL).size}\n${resolvedStyle}\n${voiceName}\n${def.instruction}\n${text}`)
     .digest("hex");
   const file = path.join(CACHE_DIR, key + ".wav");
   if (existsSync(file) && statSync(file).size > 44) return file;
@@ -308,7 +288,7 @@ async function synthesize(text, requestedStyle, signal) {
         args.push("--voice", voiceName);
       }
       if (def.instruction) {
-        args.push("--instruction", def.instruction, "--cfg-scale", String(def.cfg || 2.0));
+        args.push("--instruction", def.instruction, "--cfg-scale", String(automatic ? 1.5 : def.cfg || 2.0));
       }
       try {
         await runCliOnce(args, signal);

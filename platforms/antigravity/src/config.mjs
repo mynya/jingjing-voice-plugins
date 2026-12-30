@@ -87,27 +87,7 @@ export const DEFAULT_SETTINGS = {
   maxChars: 240,
 };
 
-export function detectStyleFromText(text) {
-  if (!text || typeof text !== "string") return "natural";
-  const t = text.trim();
-  if (/(\[叹气\]|对不起|抱歉|遗憾|可惜|难过|委屈|哽咽|哭|失败了|出错了|没成功)/.test(t)) {
-    return "sad";
-  }
-  if (/(害羞|脸红|不好意思|才不是|别夸|傲娇|怪不好意思|讨厌啦)/.test(t)) {
-    return "shy";
-  }
-  if (/(撒娇|抱抱|舍不得|别走|想你)/.test(t)) return "cling";
-  if (/(陪你|别走|想你|辛苦了|早点休息|歇一会儿|抱抱|舍不得|晚安|摸摸)/.test(t)) {
-    return "soft";
-  }
-  if (/(\[笑\]|哟[，,！! ]|大忙人|终于想起|哼[，,！! ]|得意|嘴硬|调侃|屑|居然|哈哈|嘿嘿)/.test(t)) {
-    return "tease";
-  }
-  if (/(太好了|搞定|成功啦|成功了|恭喜|太棒|太赞|开心|惊喜|好耶|哇[，,！! ]|完美)/.test(t)) {
-    return "happy";
-  }
-  return "natural";
-}
+export { detectStyleFromText } from "./tone.mjs";
 
 export function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });

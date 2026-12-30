@@ -122,13 +122,14 @@ async function synthesizeAndCache(text, styleName, settings) {
       ? settings.style
       : detectStyleFromText(text);
 
-  const key = `${settings.modelPath}|${fs.statSync(settings.modelPath, {throwIfNoEntry:false})?.size}|${settings.voiceId}|${chosenStyle}|${settings.seed}|${text}`;
+  const automatic = (!styleName || styleName === "auto") && (!settings.style || settings.style === "auto");
+  const key = `${automatic}|${settings.modelPath}|${fs.statSync(settings.modelPath, {throwIfNoEntry:false})?.size}|${settings.voiceId}|${chosenStyle}|${settings.seed}|${text}`;
   const cached = cacheGet(key);
   if (cached && cached.wavPath && fs.existsSync(cached.wavPath)) {
     return { ...cached, cached: true };
   }
 
-  const result = await synthesizeSpeech(text, chosenStyle, settings, "wav");
+  const result = await synthesizeSpeech(text, chosenStyle, { ...settings, automatic }, "wav");
   const wavPath = saveWavToAudioDir(result.buffer);
 
   let dataUrl = "";
@@ -220,7 +221,7 @@ server.registerTool(
 
     // If auto mode is enabled (synced with D:\Codex\JingVoice\playback.txt), synthesize & autoplay via playback.py in background
     if (settings.playMode === "auto" && cleaned) {
-      synthesizeAndCache(cleaned, chosenStyle, settings)
+      synthesizeAndCache(cleaned, style, settings)
         .then((entry) => {
           // Re-check playMode before playing
           if (loadSettings().playMode === "auto") {
@@ -243,10 +244,10 @@ server.registerTool(
       ],
       structuredContent: {
         text: cleaned,
-        style: chosenStyle,
+        style: style && style !== "auto" ? style : settings.style || "auto",
         playMode: settings.playMode,
         styles: Object.fromEntries(
-          Object.entries(STYLES).map(([k, v]) => [k, v.shortLabel])
+          [["auto","自动语气"], ...Object.entries(STYLES).map(([k, v]) => [k, v.shortLabel])]
         ),
       },
     };

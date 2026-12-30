@@ -164,7 +164,7 @@ async function synthesizeViaCli(clean, styleKey, preset, settings) {
   ensureDataDir();
   const baseDir = path.dirname(settings.modelPath);
   const dir = settings.voicesDir || path.join(baseDir, "voices");
-  const expressive = ["tease","cling","shy","sad"].includes(styleKey);
+  const expressive = !settings.automatic && ["tease","cling","shy","sad"].includes(styleKey);
   const voice = expressive && (!settings.voiceId || settings.voiceId === "jing")
     && fs.existsSync(path.join(dir, "jing-xie.breeze")) ? "jing-xie" : settings.voiceId || "jing";
   const voiceFile = path.join(dir, voice + ".breeze");
@@ -187,7 +187,7 @@ async function synthesizeViaCli(clean, styleKey, preset, settings) {
       args.push("--voice", voice);
     }
     if (preset.instruction) {
-      args.push("--instruction", preset.instruction, "--cfg-scale", String(preset.cfgScale || 2.0));
+      args.push("--instruction", preset.instruction, "--cfg-scale", String(settings.automatic ? 1.5 : preset.cfgScale || 2.0));
     }
 
     try {
@@ -321,6 +321,7 @@ async function synthesizeSpeechInternal(text, styleName, settings, format = "wav
       : settings.style && settings.style !== "auto" && Object.prototype.hasOwnProperty.call(STYLES, settings.style)
       ? settings.style
       : detectStyleFromText(clean);
+  settings = { ...settings, automatic: settings.automatic ?? ((!styleName || styleName === "auto") && (!settings.style || settings.style === "auto")) };
   const preset = STYLES[styleKey] || STYLES.natural;
 
   // Default: breeze-cli --te-cpu (conflict-free with DeepSeek Harness on port 8772)

@@ -6,7 +6,6 @@ import {
   loadSettings,
   readLastSpoken,
   writeLastSpoken,
-  detectStyleFromText,
 } from "../src/config.mjs";
 import { cleanTextForSpeech } from "../src/tts-client.mjs";
 
@@ -73,7 +72,7 @@ async function main() {
   }
 
   let textToSpeak = "";
-  let styleToUse = settings.style || "tease";
+  let styleToUse = settings.style || "auto";
 
   const lastSpoken = readLastSpoken();
   if (
@@ -91,9 +90,7 @@ async function main() {
   }
 
   if (textToSpeak) {
-    if (!styleToUse || styleToUse === "auto") {
-      styleToUse = detectStyleFromText(textToSpeak);
-    }
+    // Preserve auto so the synthesizer keeps the base voice and reduced guidance.
     const bgScript = path.join(PLUGIN_ROOT, "hooks", "speak-bg.mjs");
     const child = spawn(process.execPath, [bgScript, textToSpeak, styleToUse], {
       detached: true,
